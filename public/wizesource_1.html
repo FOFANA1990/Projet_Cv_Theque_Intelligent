@@ -695,8 +695,8 @@ function setFormBusy(busy){
   submitBtn.style.cursor=busy?"not-allowed":"";
 }
 
-var TARIFS=[["régie",20],["forfait",50],["pré-embauche",35]];
-function prixPour(v){v=(v||"").toLowerCase();for(var i=0;i<TARIFS.length;i++){if(v.indexOf(TARIFS[i][0])===0)return TARIFS[i][1];}return 10;}
+var TARIFS=[["régie",300],["forfait",500],["pré-embauche",350]];
+function prixPour(v){v=(v||"").toLowerCase();for(var i=0;i<TARIFS.length;i++){if(v.indexOf(TARIFS[i][0])===0)return TARIFS[i][1];}return 200;}
 function majPrix(){var p=prixPour(form.engagement.value);$("#prixInfo").textContent="Frais de dépôt : "+p+" € — à régler en ligne avant l'envoi de votre dossier.";$("#btnLabel").textContent="Payer "+p+" € et envoyer la demande";}
 form.engagement.addEventListener("change",majPrix);majPrix();
 try{var _em=sessionStorage.getItem("email")||"";if(_em){form.email.value=_em;form.email.readOnly=true;}}catch(e){}

@@ -40,10 +40,10 @@ STATUT_IMPAYE = "paiement_en_attente"
 STATUT_SOUMISE = "en_attente"
 
 # Tarifs en centimes d'euro (frais de dépôt, selon le type d'engagement).
-TARIF_REGIE = 2000
-TARIF_FORFAIT = 5000
-TARIF_PRE_EMBAUCHE = 3500
-TARIF_INDETERMINE = 1000
+TARIF_REGIE = 30000
+TARIF_FORFAIT = 50000
+TARIF_PRE_EMBAUCHE = 35000
+TARIF_INDETERMINE = 20000
 
 
 def _norm(s: str) -> str:
@@ -104,7 +104,9 @@ def creer_session_checkout(mission: Mission, paiement: Paiement) -> str:
         customer_email=mission.email_recruteur,
         invoice_creation={
             "enabled": True,
-            "invoice_data": {"description": f"Frais de dépôt de mission — {mission.expertise}"[:500]},
+            "invoice_data": {"description": f"Frais de dépôt de mission — {mission.expertise}"[:500],
+                "footer": (settings.FACTURE_PIED or "")[:5000] or None,
+            },
         },
         client_reference_id=str(mission.id),
         metadata={"mission_id": str(mission.id), "paiement_id": str(paiement.id)},
@@ -180,6 +182,9 @@ def envoyer_email_paiement(paiement_id: uuid.UUID) -> None:
             f"Type d'engagement : {mission.engagement or '—'}",
             "",
             "Notre équipe revient vers vous sous deux jours ouvrés.",
+            "",
+            "Cordialement,",
+            settings.MAIL_FROM_NAME,
         ]
         lignes_html = [
             f"<p>Bonjour {escape(nom)},</p>",
@@ -199,7 +204,8 @@ def envoyer_email_paiement(paiement_id: uuid.UUID) -> None:
             contenu = _telecharger(facture["pdf"])
             if contenu:
                 pieces.append((f"Facture-{facture['numero'] or 'mission'}.pdf", contenu, "application/pdf"))
-        lignes_html.append("<p>Vous pouvez aussi retrouver votre facture à tout moment dans votre espace.</p><p>Notre équipe revient vers vous sous deux jours ouvrés.</p>")
+        lignes_html.append("<p>Vous pouvez aussi retrouver votre facture à tout moment dans votre espace.</p><p>Notre équipe revient vers vous sous deux jours ouvrés.</p>"
+                           f"<p>Cordialement,<br>{escape(settings.MAIL_FROM_NAME)}</p>")
         try:
             send_mail(
                 mission.email_recruteur,

@@ -443,6 +443,7 @@ footer{padding-bottom:88px}
             <option>Pré-embauche — WizePort</option>
             <option>Je ne sais pas encore</option>
           </select>
+          <small id="prixInfo" style="font-family:var(--pm);letter-spacing:.04em;text-transform:none;color:#0b5c73;font-size:.78rem"></small>
         </label>
       </div>
       <div class="duo2">
@@ -468,7 +469,7 @@ footer{padding-bottom:88px}
       </div>
       <label>Joindre la mission (PDF, Word, image)<input type="file" name="mission_file" required accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"></label>
       <label class="hp" aria-hidden="true" tabindex="-1">Ne pas remplir<input type="text" name="website" tabindex="-1" autocomplete="off"></label>
-      <button class="btn st" type="submit">Envoyer la demande <span class="ar">→</span></button>
+      <button class="btn st" type="submit"><span id="btnLabel">Payer et envoyer la demande</span> <span class="ar">→</span></button>
       <p id="formok" role="status">Votre mission a bien été reçue. Un e-mail de confirmation vous a été envoyé — notre équipe revient vers vous avec les profils correspondants dans les meilleurs délais.</p>
       <p class="note">En envoyant cette demande, les profils correspondants de notre CVthèque vous sont présentés directement ci-dessous, classés par pertinence.</p>
     </form>
@@ -694,6 +695,10 @@ function setFormBusy(busy){
   submitBtn.style.cursor=busy?"not-allowed":"";
 }
 
+var TARIFS=[["régie",20],["forfait",50],["pré-embauche",35]];
+function prixPour(v){v=(v||"").toLowerCase();for(var i=0;i<TARIFS.length;i++){if(v.indexOf(TARIFS[i][0])===0)return TARIFS[i][1];}return 10;}
+function majPrix(){var p=prixPour(form.engagement.value);$("#prixInfo").textContent="Frais de dépôt : "+p+" € — à régler en ligne avant l'envoi de votre dossier.";$("#btnLabel").textContent="Payer "+p+" € et envoyer la demande";}
+form.engagement.addEventListener("change",majPrix);majPrix();
 try{var _em=sessionStorage.getItem("email")||"";if(_em){form.email.value=_em;form.email.readOnly=true;}}catch(e){}
 form.addEventListener("submit",function(e){
   e.preventDefault();
@@ -742,6 +747,12 @@ form.addEventListener("submit",function(e){
     return r.json();
   })
   .then(function(data){
+    if(data && data.checkout_url){
+      matchStatus.className="show";
+      matchStatus.textContent="Mission enregistrée. Redirection vers le paiement sécurisé…";
+      window.location.href=data.checkout_url;
+      return;
+    }
     matchStatus.className="";
     $("#formok").classList.add("show");
     form.reset();

@@ -26,6 +26,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session, selectinload
 
+from payments import (
+    STATUT_IMPAYE,
+    Paiement,
+    creer_session_checkout,
+    paiement_actif,
+    prix_centimes,
+    router as payments_router,
+    stripe_configure,
+)
 from auth import authorize_deposit, ensure_schema, normalize_email, router as auth_router
 from config import settings
 from database import SessionLocal, engine, get_db, init_db
@@ -96,6 +105,7 @@ app.add_middleware(
 
 
 app.include_router(auth_router)
+app.include_router(payments_router)
 
 
 @app.on_event("startup")
@@ -369,7 +379,7 @@ def require_admin_key(x_admin_key: str = Header(default="")) -> None:
 
 @app.post(
     "/api/v1/missions/soumettre",
-    response_model=MissionSubmitResponse,
+    response_model=None,
     responses={400: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
     tags=["Missions"],
     summary="Reçoit une demande de mission recruteur avec fichier descriptif joint",
@@ -386,7 +396,7 @@ async def submit_mission(
     demarrage: str = Form(""),
     mission_file: UploadFile = File(...),
     db: Session = Depends(get_db),
-) -> MissionSubmitResponse:
+) -> dict:
     """
     1. Extraction du texte du fichier descriptif joint.
     2. Sauvegarde de la mission en base (statut initial "en_attente").
@@ -399,6 +409,9 @@ async def submit_mission(
     # Compte recruteur : créé automatiquement ou mot de passe vérifié.
     authorize_deposit(db, email, mot_de_passe, "recruteur", authorization)
     email = normalize_email(email)
+
+    if paiement_actif() and not stripe_configure():
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Le paiement en ligne n'est pas encore disponible. Réessayez plus tard.")
 
     if not mission_file.filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Aucun nom de fichier fourni pour le descriptif de mission.")
@@ -427,7 +440,7 @@ async def submit_mission(
             societe=societe, nom_recruteur=nom or None, email_recruteur=email,
             engagement=engagement or None, expertise=expertise, demarrage=demarrage or None,
             nom_fichier_mission=mission_file.filename, description_texte=description_texte,
-            statut="en_attente",
+            statut=STATUT_IMPAYE if paiement_actif() else "en_attente",
         )
         db.add(mission)
         db.commit()
@@ -437,13 +450,31 @@ async def submit_mission(
         logger.exception("Échec de l'enregistrement de la mission pour '%s'", societe)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Échec de l'enregistrement de la mission en base de données : {exc}") from exc
 
-    background_tasks.add_task(
-        send_mission_confirmation_email,
-        recipient_email=mission.email_recruteur, nom_recruteur=mission.nom_recruteur or "",
-        societe=mission.societe, expertise=mission.expertise,
-    )
+    if not paiement_actif():
+        # Mode développement : dépôt gratuit, accusé de réception immédiat.
+        background_tasks.add_task(
+            send_mission_confirmation_email,
+            recipient_email=mission.email_recruteur, nom_recruteur=mission.nom_recruteur or "",
+            societe=mission.societe, expertise=mission.expertise,
+        )
+        return {"mission_id": str(mission.id), "checkout_url": None}
 
-    return MissionSubmitResponse(mission_id=mission.id)
+    # Paiement obligatoire : la mission n'est soumise (statut "en_attente") et
+    # l'accusé de réception n'est envoyé qu'après confirmation du paiement par Stripe.
+    paiement = Paiement(mission_id=mission.id, montant_centimes=prix_centimes(mission.engagement or ""))
+    try:
+        db.add(paiement)
+        db.flush()
+        checkout_url = await asyncio.to_thread(creer_session_checkout, mission, paiement)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        db.delete(db.get(Mission, mission.id))
+        db.commit()
+        logger.exception("Création de la session de paiement impossible pour la mission %s", mission.id)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Impossible de lancer le paiement pour le moment. Réessayez dans quelques instants.") from exc
+
+    return {"mission_id": str(mission.id), "checkout_url": checkout_url}
 
 
 def _mission_to_admin_detail(mission: Mission) -> MissionAdminDetail:
@@ -480,7 +511,7 @@ def _mission_to_admin_detail(mission: Mission) -> MissionAdminDetail:
     summary="[Admin] Liste toutes les missions soumises par les recruteurs",
 )
 def list_missions(db: Session = Depends(get_db)) -> list[Mission]:
-    return db.query(Mission).order_by(Mission.date_reception.desc()).all()
+    return db.query(Mission).filter(Mission.statut != STATUT_IMPAYE).order_by(Mission.date_reception.desc()).all()
 
 
 @app.get(
@@ -496,7 +527,7 @@ def search_missions(
 ) -> list[Mission]:
     return (
         db.query(Mission)
-        .filter(Mission.expertise.ilike(f"%{expertise}%"))
+        .filter(Mission.expertise.ilike(f"%{expertise}%"), Mission.statut != STATUT_IMPAYE)
         .order_by(Mission.date_reception.desc())
         .all()
     )

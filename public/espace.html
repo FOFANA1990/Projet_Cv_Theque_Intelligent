@@ -30,6 +30,7 @@
   .meta{font-family:var(--mono);font-size:.74rem;color:var(--ink2)}
   .pill{font-family:var(--mono);font-size:.66rem;text-transform:uppercase;letter-spacing:.06em;padding:3px 8px;background:rgba(0,42,63,.08);margin-left:6px}
   .pill.terminee{background:rgba(6,249,190,.25);color:#02664e}
+  .pill.paiement_en_attente{background:rgba(201,138,46,.2);color:#8a5a12}
   .pill.echec{background:rgba(179,69,46,.15);color:var(--clay)}
   .pill.en_cours,.pill.extraction_en_cours{background:rgba(25,133,161,.16);color:#0b5c73}
   .empty{color:var(--ink2);font-family:var(--mono);font-size:.85rem;padding:24px 0;text-align:center}
@@ -73,6 +74,7 @@
     <p class="sub" id="who"></p>
     <p><a id="depotBtn" class="btn" href="/cv" style="display:inline-block;text-decoration:none">Déposer</a></p>
     <div id="list"></div>
+    <p id="banner" class="msg hidden"></p>
     <p id="spaceMsg" class="msg" role="status"></p>
     <p><button class="btn ghost" id="delAccount" type="button">Supprimer mon compte</button></p>
   </section>
@@ -81,7 +83,7 @@
 <script>
 var API_BASE = window.location.origin;
 var $ = function(s){ return document.querySelector(s); };
-var STATUTS = {en_attente:"En attente", extraction_en_cours:"Analyse en cours", en_cours:"En cours", terminee:"Traité", echec:"Échec de l'analyse"};
+var STATUTS = {paiement_en_attente:"Paiement en attente", en_attente:"Soumise", extraction_en_cours:"Analyse en cours", en_cours:"En cours", terminee:"Traité", echec:"Échec de l'analyse"};
 
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); }
 function fmt(iso){ try{ return new Date(iso).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}); }catch(e){ return iso; } }
@@ -137,6 +139,11 @@ function show(){
 
 function refresh(){
   var role = load("role");
+  if(role==="recruteur" && !refresh.synced){
+    refresh.synced = true;
+    api("/api/v1/me/paiements/synchroniser",{method:"POST"}).catch(function(){}).then(refresh);
+    return;
+  }
   var list = $("#list"); list.innerHTML = '<p class="empty">Chargement…</p>'; $("#spaceMsg").textContent="";
   api(role==="recruteur" ? "/api/v1/me/missions" : "/api/v1/me/cv").then(function(items){
     if(!items.length){
@@ -147,12 +154,20 @@ function refresh(){
       var titre = role==="recruteur" ? esc(it.societe)+' — '+esc(it.expertise) : esc(it.nom_fichier);
       var meta = role==="recruteur" ? esc(it.engagement||"—")+' · '+fmt(it.date_reception) : esc(it.poste_vise||"Poste visé en cours d'analyse")+' · '+fmt(it.date_reception);
       return '<div class="item"><div><h3>'+titre+'<span class="pill '+esc(it.statut)+'">'+esc(STATUTS[it.statut]||it.statut)+'</span></h3><div class="meta">'+meta+'</div></div>'+
-             '<button class="btn ghost" data-del="'+esc(it.id)+'">Supprimer</button></div>';
+             '<span>'+(it.statut==="paiement_en_attente" ? '<button class="btn" data-pay="'+esc(it.id)+'" style="margin-right:8px;padding:8px 14px;font-size:.8rem">Payer</button>' : '')+'<button class="btn ghost" data-del="'+esc(it.id)+'">Supprimer</button></span></div>';
     }).join("");
   }).catch(function(e){ list.innerHTML=""; $("#spaceMsg").className="msg err"; $("#spaceMsg").textContent=e.message; });
 }
 
 $("#list").addEventListener("click", function(e){
+  var pay = e.target.getAttribute && e.target.getAttribute("data-pay");
+  if(pay){
+    e.target.disabled = true; e.target.textContent = "…";
+    api("/api/v1/me/missions/"+pay+"/payer",{method:"POST"})
+      .then(function(d){ location.href = d.checkout_url; })
+      .catch(function(err){ e.target.disabled=false; e.target.textContent="Payer"; $("#spaceMsg").className="msg err"; $("#spaceMsg").textContent=err.message; });
+    return;
+  }
   var id = e.target.getAttribute && e.target.getAttribute("data-del");
   if(!id) return;
   if(!confirm("Supprimer définitivement cet élément et ses données ?")) return;
@@ -197,6 +212,12 @@ $("#loginForm").addEventListener("submit", function(e){
   }).catch(function(err){ msg.className="msg err"; msg.textContent=err.message; });
 });
 
+var pay = params.get("paiement");
+if(pay){
+  var b = $("#banner");
+  b.className = "msg " + (pay==="ok" ? "ok" : "err");
+  b.textContent = pay==="ok" ? "Paiement reçu, merci ! Votre mission est soumise." : "Paiement annulé : votre mission est enregistrée mais pas encore soumise. Cliquez sur « Payer » pour la régler.";
+}
 if(load("token")){ if(NEXT && load("role")===(params.get("role")||load("role"))){ location.replace(NEXT); } else { show(); } }
 </script>
 </body>

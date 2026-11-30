@@ -47,6 +47,14 @@ class Settings(BaseSettings):
     # À définir sur Render (ex. 64 caractères aléatoires).
     JWT_SECRET: str = Field(default="")
 
+    # --- Paiement des frais de dépôt de mission (Stripe Checkout) ---
+    # STRIPE_SECRET_KEY     : clé secrète (sk_test_... en test, sk_live_... en production)
+    # STRIPE_WEBHOOK_SECRET : secret de signature du webhook (whsec_...)
+    # PAIEMENT_ACTIF=false  : désactive le paiement (dépôt gratuit, pour le développement)
+    STRIPE_SECRET_KEY: str = Field(default="")
+    STRIPE_WEBHOOK_SECRET: str = Field(default="")
+    PAIEMENT_ACTIF: bool = Field(default=True)
+
     # URL publique du site (liens de confirmation e-mail).
     PUBLIC_BASE_URL: str = Field(default="https://projet-cv-theque-intelligent.onrender.com")
 

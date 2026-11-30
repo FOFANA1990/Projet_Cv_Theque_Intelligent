@@ -15,10 +15,12 @@ Flux :
 Le montant est TOUJOURS calculé côté serveur à partir du type d'engagement.
 """
 
-import asyncio
 import logging
+import time
 import unicodedata
+import urllib.request
 import uuid
+from html import escape
 from datetime import datetime, timezone
 
 import stripe
@@ -27,11 +29,10 @@ from sqlalchemy import DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from auth import Compte, get_current_compte
+from auth import Compte, get_current_compte, send_mail
 from config import settings
-from database import Base, get_db
+from database import Base, SessionLocal, get_db
 from models import Mission
-from services.mail_service import send_mission_confirmation_email
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,10 @@ def creer_session_checkout(mission: Mission, paiement: Paiement) -> str:
             },
         }],
         customer_email=mission.email_recruteur,
+        invoice_creation={
+            "enabled": True,
+            "invoice_data": {"description": f"Frais de dépôt de mission — {mission.expertise}"[:500]},
+        },
         client_reference_id=str(mission.id),
         metadata={"mission_id": str(mission.id), "paiement_id": str(paiement.id)},
         success_url=f"{base}/espace?paiement=ok",
@@ -123,16 +128,93 @@ def finaliser_paiement(db: Session, paiement: Paiement) -> bool:
     return True
 
 
-def _planifier_email(background_tasks: BackgroundTasks, mission: Mission | None) -> None:
-    if mission is None:
-        return
-    background_tasks.add_task(
-        send_mission_confirmation_email,
-        recipient_email=mission.email_recruteur,
-        nom_recruteur=mission.nom_recruteur or "",
-        societe=mission.societe,
-        expertise=mission.expertise,
-    )
+def recuperer_facture(session_id: str, tentatives: int = 6) -> dict | None:
+    """
+    Retourne {"numero", "pdf", "url"} de la facture Stripe liée à la session Checkout,
+    ou None s'il n'y en a pas. Le PDF peut mettre quelques secondes à être généré.
+    """
+    stripe.api_key = settings.STRIPE_SECRET_KEY
+    for i in range(tentatives):
+        session = stripe.checkout.Session.retrieve(session_id, expand=["invoice"])
+        facture = session.get("invoice") if hasattr(session, "get") else getattr(session, "invoice", None)
+        if not facture or isinstance(facture, str):
+            return None
+        if getattr(facture, "invoice_pdf", None):
+            return {"numero": facture.number or "", "pdf": facture.invoice_pdf, "url": facture.hosted_invoice_url or ""}
+        if i < tentatives - 1:
+            time.sleep(2)
+    return None
+
+
+def _telecharger(url: str) -> bytes | None:
+    try:
+        with urllib.request.urlopen(url, timeout=20) as r:  # noqa: S310 - URL fournie par Stripe
+            return r.read()
+    except Exception:  # noqa: BLE001
+        logger.exception("Téléchargement de la facture impossible")
+        return None
+
+
+def envoyer_email_paiement(paiement_id: uuid.UUID) -> None:
+    """E-mail « paiement confirmé » : récapitulatif + facture en pièce jointe + liens (tâche de fond)."""
+    db = SessionLocal()
+    try:
+        paiement = db.get(Paiement, paiement_id)
+        mission = db.get(Mission, paiement.mission_id) if paiement else None
+        if paiement is None or mission is None:
+            return
+        try:
+            facture = recuperer_facture(paiement.stripe_session_id) if paiement.stripe_session_id else None
+        except Exception:  # noqa: BLE001
+            logger.exception("Lecture de la facture Stripe impossible")
+            facture = None
+
+        montant = f"{paiement.montant_centimes / 100:.2f}".replace(".", ",") + " €"
+        nom = mission.nom_recruteur or ""
+        lignes_texte = [
+            f"Bonjour {nom},".strip(),
+            "",
+            f"Votre paiement de {montant} a bien été reçu et votre mission est soumise.",
+            f"Société : {mission.societe}",
+            f"Expertise recherchée : {mission.expertise}",
+            f"Type d'engagement : {mission.engagement or '—'}",
+            "",
+            "Notre équipe revient vers vous sous deux jours ouvrés.",
+        ]
+        lignes_html = [
+            f"<p>Bonjour {escape(nom)},</p>",
+            f"<p>Votre paiement de <b>{montant}</b> a bien été reçu et votre mission est soumise.</p>",
+            f"<ul><li>Société : {escape(mission.societe)}</li><li>Expertise recherchée : {escape(mission.expertise)}</li>"
+            f"<li>Type d'engagement : {escape(mission.engagement or '—')}</li></ul>",
+        ]
+        pieces = []
+        if facture:
+            lignes_texte += ["", f"Facture {facture['numero']} : {facture['pdf']}"]
+            lignes_html.append(
+                f'<p>Votre facture <b>{escape(facture["numero"])}</b> est jointe à ce message.<br>'
+                f'<a href="{escape(facture["pdf"])}">Télécharger la facture (PDF)</a>'
+                + (f' · <a href="{escape(facture["url"])}">Voir en ligne</a>' if facture["url"] else "")
+                + "</p>"
+            )
+            contenu = _telecharger(facture["pdf"])
+            if contenu:
+                pieces.append((f"Facture-{facture['numero'] or 'mission'}.pdf", contenu, "application/pdf"))
+        lignes_html.append("<p>Vous pouvez aussi retrouver votre facture à tout moment dans votre espace.</p><p>Notre équipe revient vers vous sous deux jours ouvrés.</p>")
+        try:
+            send_mail(
+                mission.email_recruteur,
+                "Paiement confirmé — votre mission est soumise" + (f" (facture {facture['numero']})" if facture else ""),
+                "\n".join(lignes_texte), "".join(lignes_html), attachments=pieces,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("Envoi de l'e-mail de paiement impossible pour la mission %s", mission.id)
+    finally:
+        db.close()
+
+
+def _planifier_email(background_tasks: BackgroundTasks, paiement: Paiement | None) -> None:
+    if paiement is not None:
+        background_tasks.add_task(envoyer_email_paiement, paiement.id)
 
 
 router = APIRouter(prefix="/api/v1", tags=["Paiement"])
@@ -154,7 +236,7 @@ async def webhook_stripe(request: Request, background_tasks: BackgroundTasks, db
         if obj.get("payment_status") == "paid":
             paiement = db.query(Paiement).filter(Paiement.stripe_session_id == obj["id"]).first()
             if paiement is not None and finaliser_paiement(db, paiement):
-                _planifier_email(background_tasks, db.get(Mission, paiement.mission_id))
+                _planifier_email(background_tasks, paiement)
     return {"recu": True}
 
 
@@ -208,5 +290,26 @@ def synchroniser(background_tasks: BackgroundTasks, compte: Compte = Depends(get
             continue
         if session.payment_status == "paid" and finaliser_paiement(db, p):
             valides += 1
-            _planifier_email(background_tasks, db.get(Mission, p.mission_id))
+            _planifier_email(background_tasks, p)
     return {"valides": valides}
+
+
+@router.get("/me/missions/{mission_id}/facture", summary="Liens de téléchargement de la facture d'une mission payée")
+def facture_mission(mission_id: uuid.UUID, compte: Compte = Depends(get_current_compte), db: Session = Depends(get_db)):
+    mission = _mission_du_compte(db, compte, mission_id)
+    paiement = (
+        db.query(Paiement)
+        .filter(Paiement.mission_id == mission.id, Paiement.statut == "paye")
+        .order_by(Paiement.date_paiement.desc())
+        .first()
+    )
+    if paiement is None or not paiement.stripe_session_id:
+        raise HTTPException(status_code=404, detail="Aucune facture disponible pour cette mission.")
+    try:
+        facture = recuperer_facture(paiement.stripe_session_id, tentatives=3)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Lecture de la facture Stripe impossible")
+        raise HTTPException(status_code=502, detail="Facture momentanément indisponible, réessayez.") from exc
+    if facture is None:
+        raise HTTPException(status_code=404, detail="Aucune facture disponible pour cette mission.")
+    return {"numero": facture["numero"], "pdf": facture["pdf"], "url": facture["url"]}

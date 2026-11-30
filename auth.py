@@ -142,19 +142,25 @@ def create_verification_token(compte: Compte) -> str:
     return jwt.encode(payload, _JWT_SECRET, algorithm="HS256")
 
 
-def _send_mail(to: str, subject: str, text_body: str, html_body: str) -> None:
+def _send_mail(to: str, subject: str, text_body: str, html_body: str, attachments: list | None = None) -> None:
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = f"{settings.MAIL_FROM_NAME} <{settings.MAIL_FROM}>"
     msg["To"] = to
     msg.set_content(text_body)
     msg.add_alternative(html_body, subtype="html")
+    for filename, data, mime in attachments or []:
+        maintype, _, subtype = mime.partition("/")
+        msg.add_attachment(data, maintype=maintype, subtype=subtype or "octet-stream", filename=filename)
     with smtplib.SMTP(settings.MAIL_SERVER, settings.MAIL_PORT, timeout=20) as smtp:
         if settings.MAIL_STARTTLS:
             smtp.starttls()
         if settings.MAIL_USE_CREDENTIALS and settings.MAIL_USERNAME:
             smtp.login(settings.MAIL_USERNAME, settings.MAIL_PASSWORD)
         smtp.send_message(msg)
+
+
+send_mail = _send_mail  # alias public (utilisé par payments.py)
 
 
 def send_verification_email(compte: Compte, force: bool = False) -> None:

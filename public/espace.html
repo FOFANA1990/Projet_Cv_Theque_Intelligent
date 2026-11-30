@@ -154,12 +154,21 @@ function refresh(){
       var titre = role==="recruteur" ? esc(it.societe)+' — '+esc(it.expertise) : esc(it.nom_fichier);
       var meta = role==="recruteur" ? esc(it.engagement||"—")+' · '+fmt(it.date_reception) : esc(it.poste_vise||"Poste visé en cours d'analyse")+' · '+fmt(it.date_reception);
       return '<div class="item"><div><h3>'+titre+'<span class="pill '+esc(it.statut)+'">'+esc(STATUTS[it.statut]||it.statut)+'</span></h3><div class="meta">'+meta+'</div></div>'+
-             '<span>'+(it.statut==="paiement_en_attente" ? '<button class="btn" data-pay="'+esc(it.id)+'" style="margin-right:8px;padding:8px 14px;font-size:.8rem">Payer</button>' : '')+'<button class="btn ghost" data-del="'+esc(it.id)+'">Supprimer</button></span></div>';
+             '<span>'+(it.statut==="paiement_en_attente" ? '<button class="btn" data-pay="'+esc(it.id)+'" style="margin-right:8px;padding:8px 14px;font-size:.8rem">Payer</button>' : (role==="recruteur" ? '<button class="btn ghost" data-inv="'+esc(it.id)+'" style="margin-right:8px;color:#002A3F">Facture</button>' : ''))+'<button class="btn ghost" data-del="'+esc(it.id)+'">Supprimer</button></span></div>';
     }).join("");
   }).catch(function(e){ list.innerHTML=""; $("#spaceMsg").className="msg err"; $("#spaceMsg").textContent=e.message; });
 }
 
 $("#list").addEventListener("click", function(e){
+  var inv = e.target.getAttribute && e.target.getAttribute("data-inv");
+  if(inv){
+    e.target.disabled = true;
+    api("/api/v1/me/missions/"+inv+"/facture")
+      .then(function(d){ window.open(d.pdf, "_blank", "noopener"); })
+      .catch(function(err){ $("#spaceMsg").className="msg err"; $("#spaceMsg").textContent=err.message; })
+      .then(function(){ e.target.disabled = false; });
+    return;
+  }
   var pay = e.target.getAttribute && e.target.getAttribute("data-pay");
   if(pay){
     e.target.disabled = true; e.target.textContent = "…";

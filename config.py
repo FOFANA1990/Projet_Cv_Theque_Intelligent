@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     STRIPE_WEBHOOK_SECRET: str = Field(default="")
     PAIEMENT_ACTIF: bool = Field(default=True)
 
+    # Pied de page imprimé sur les factures Stripe (coordonnées de l'entreprise).
+    FACTURE_PIED: str = Field(
+        default="WizeTech S.à r.l. — 14-16, Avenue Pasteur, L-2310 Luxembourg — Tél. : +33 8 92 97 61 74 — contact@wizetech.lu — TVA : LU37524925"
+    )
+
     # URL publique du site (liens de confirmation e-mail).
     PUBLIC_BASE_URL: str = Field(default="https://projet-cv-theque-intelligent.onrender.com")
 
@@ -64,7 +69,7 @@ class Settings(BaseSettings):
     MAIL_USERNAME: str = Field(default="")
     MAIL_PASSWORD: str = Field(default="")
     MAIL_FROM: str = Field(default="no-reply@etech-origin.com")
-    MAIL_FROM_NAME: str = Field(default="ETECH ORIGIN — Recrutement")
+    MAIL_FROM_NAME: str = Field(default="WIZETECH — Recrutement")
     MAIL_PORT: int = Field(default=587)
     MAIL_SERVER: str = Field(default="smtp.gmail.com")
     MAIL_STARTTLS: bool = Field(default=True)

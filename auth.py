@@ -142,10 +142,15 @@ def create_verification_token(compte: Compte) -> str:
     return jwt.encode(payload, _JWT_SECRET, algorithm="HS256")
 
 
+def nom_expediteur() -> str:
+    """Nom d'expéditeur sur UNE ligne (un retour à la ligne dans MAIL_FROM_NAME casserait l'en-tête)."""
+    return " ".join((settings.MAIL_FROM_NAME or "").split())
+
+
 def _send_mail(to: str, subject: str, text_body: str, html_body: str, attachments: list | None = None) -> None:
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = f"{settings.MAIL_FROM_NAME} <{settings.MAIL_FROM}>"
+    msg["From"] = f"{nom_expediteur()} <{settings.MAIL_FROM}>"
     msg["To"] = to
     msg.set_content(text_body)
     msg.add_alternative(html_body, subtype="html")
@@ -172,13 +177,15 @@ def send_verification_email(compte: Compte, force: bool = False) -> None:
     texte = (
         "Bonjour,\n\nPour activer votre compte, confirmez votre adresse e-mail en ouvrant ce lien "
         f"(valable {VERIF_VALIDITY_HOURS} h) :\n{link}\n\n"
-        "Si vous n'êtes pas à l'origine de cette demande, ignorez ce message."
+        "Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.\n\n"
+        f"Cordialement,\n{nom_expediteur()}"
     )
     html = (
         "<p>Bonjour,</p><p>Pour activer votre compte, confirmez votre adresse e-mail :</p>"
         f'<p><a href="{escape(link)}" style="background:#002A3F;color:#fff;padding:12px 20px;text-decoration:none">'
         "Confirmer mon e-mail</a></p>"
         f"<p style=\"color:#666;font-size:13px\">Lien valable {VERIF_VALIDITY_HOURS} h. Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.</p>"
+        f"<p>Cordialement,<br>{escape(nom_expediteur())}</p>"
     )
     try:
         _send_mail(compte.email, "Confirmez votre adresse e-mail", texte, html)

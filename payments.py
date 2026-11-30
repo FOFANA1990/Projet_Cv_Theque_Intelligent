@@ -29,7 +29,7 @@ from sqlalchemy import DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
-from auth import Compte, get_current_compte, send_mail
+from auth import Compte, get_current_compte, nom_expediteur, send_mail
 from config import settings
 from database import Base, SessionLocal, get_db
 from models import Mission
@@ -38,6 +38,11 @@ logger = logging.getLogger(__name__)
 
 STATUT_IMPAYE = "paiement_en_attente"
 STATUT_SOUMISE = "en_attente"
+
+PIED_PAR_DEFAUT = (
+    "WizeTech S.à r.l. — 14-16, Avenue Pasteur, L-2310 Luxembourg — Tél. : +33 8 92 97 61 74 — "
+    "contact@wizetech.lu — TVA : LU37524925"
+)
 
 # Tarifs en centimes d'euro (frais de dépôt, selon le type d'engagement).
 TARIF_REGIE = 30000
@@ -105,7 +110,7 @@ def creer_session_checkout(mission: Mission, paiement: Paiement) -> str:
         invoice_creation={
             "enabled": True,
             "invoice_data": {"description": f"Frais de dépôt de mission — {mission.expertise}"[:500],
-                "footer": (settings.FACTURE_PIED or "")[:5000] or None,
+                "footer": (getattr(settings, "FACTURE_PIED", PIED_PAR_DEFAUT) or "")[:5000] or None,
             },
         },
         client_reference_id=str(mission.id),
@@ -184,7 +189,7 @@ def envoyer_email_paiement(paiement_id: uuid.UUID) -> None:
             "Notre équipe revient vers vous sous deux jours ouvrés.",
             "",
             "Cordialement,",
-            settings.MAIL_FROM_NAME,
+            nom_expediteur(),
         ]
         lignes_html = [
             f"<p>Bonjour {escape(nom)},</p>",
@@ -205,7 +210,7 @@ def envoyer_email_paiement(paiement_id: uuid.UUID) -> None:
             if contenu:
                 pieces.append((f"Facture-{facture['numero'] or 'mission'}.pdf", contenu, "application/pdf"))
         lignes_html.append("<p>Vous pouvez aussi retrouver votre facture à tout moment dans votre espace.</p><p>Notre équipe revient vers vous sous deux jours ouvrés.</p>"
-                           f"<p>Cordialement,<br>{escape(settings.MAIL_FROM_NAME)}</p>")
+                           f"<p>Cordialement,<br>{escape(nom_expediteur())}</p>")
         try:
             send_mail(
                 mission.email_recruteur,

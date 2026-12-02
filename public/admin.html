@@ -105,7 +105,7 @@
 
 <header>
   <div>
-    <h1>Back-office — Missions &amp; Matching</h1>
+    <h1>Back-office - Missions &amp; Matching</h1>
     <div class="sub">CV-Thèque Intelligente · usage interne</div>
   </div>
   <div class="key-box">
@@ -172,7 +172,7 @@ function apiFetch(path, opts){
   return fetch(API_BASE + path, opts).then(function(r){
     if(r.status === 401){
       setKeyStatus(false, "Clé invalide ou manquante.");
-      throw new Error("Non autorisé (401) — vérifiez la clé admin.");
+      throw new Error("Non autorisé (401) - vérifiez la clé admin.");
     }
     if(!r.ok){
       return r.json().then(function(err){ throw new Error(err.detail || ("Erreur serveur (" + r.status + ")")); })
@@ -212,7 +212,7 @@ function renderMissionResults(container, data){
   container.innerHTML = "";
   var statusLine = document.createElement("div");
   statusLine.className = "rstatus";
-  statusLine.textContent = "Statut : " + statusLabel(data.statut) + (data.resultats.length ? " — " + data.resultats.length + " profil(s) évalué(s)" : "");
+  statusLine.textContent = "Statut : " + statusLabel(data.statut) + (data.resultats.length ? " - " + data.resultats.length + " profil(s) évalué(s)" : "");
   container.appendChild(statusLine);
 
   if(data.statut === "en_attente"){
@@ -278,8 +278,8 @@ function renderMissionCard(mission){
   head.innerHTML =
     '<div class="mission-main">'+
       '<h3>'+escHtml(mission.societe)+' <span class="status-pill '+mission.statut+'">'+statusLabel(mission.statut)+'</span></h3>'+
-      '<div class="meta">'+escHtml(mission.expertise)+' · '+escHtml(mission.engagement||"—")+' · '+fmtDate(mission.date_reception)+'</div>'+
-      '<div class="meta">Recruteur : '+escHtml(mission.nom_recruteur||"—")+' ('+escHtml(mission.email_recruteur)+')</div>'+
+      '<div class="meta">'+escHtml(mission.expertise)+' · '+escHtml(mission.engagement||"-")+' · '+fmtDate(mission.date_reception)+'</div>'+
+      '<div class="meta">Recruteur : '+escHtml(mission.nom_recruteur||"-")+' ('+escHtml(mission.email_recruteur)+')</div>'+
     '</div>'+
     '<div class="mission-actions">'+
       '<button class="btn ghost" data-action="voir">Voir les résultats</button>'+
@@ -318,7 +318,7 @@ function renderMissionCard(mission){
   lancerBtn.addEventListener("click", function(){
     lancerBtn.disabled = true;
     lancerBtn.innerHTML = '<span class="spinner"></span>Matching en cours…';
-    resultsBox.innerHTML = '<div class="rstatus">Analyse des candidatures en cours — cela peut prendre plusieurs minutes selon le nombre de CV en base…</div>';
+    resultsBox.innerHTML = '<div class="rstatus">Analyse des candidatures en cours - cela peut prendre plusieurs minutes selon le nombre de CV en base…</div>';
     toggleResults(true);
 
     apiFetch("/api/v1/admin/missions/" + mission.id + "/lancer-matching", { method: "POST" })
